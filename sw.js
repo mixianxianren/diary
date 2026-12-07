@@ -1,6 +1,6 @@
 /* 离线缓存：程序文件第一次联网时存到手机上，以后打开都直接从手机读，不再连网站。
    发布新版本时，把下面的版本号改一下，手机上就会提示“有新版本”。 */
-const CACHE = 'nightly-diary-1.0.0';
+const CACHE = 'nightly-diary-1.1.0';
 const ASSETS = [
   './',
   './index.html',

@@ -184,6 +184,19 @@ details.fold > div { margin-top: 8px; }
 .badge { font-size: 12px; border-radius: 999px; padding: 1px 8px; background: var(--warm-soft); color: var(--warm); margin-left: 6px; font-weight: 500; }
 .empty { text-align: center; color: var(--sub); padding: 40px 10px; }
 
+/* 做得好的事 表格 */
+table.wins { width: 100%; border-collapse: collapse; margin: 6px 0 4px; }
+table.wins tr { cursor: pointer; }
+table.wins tr.first td { border-top: 1px solid var(--line); }
+table.wins tr:first-child td { border-top: 0; }
+table.wins td { padding: 7px 4px; vertical-align: top; }
+table.wins td.wd { width: 48px; text-align: center; line-height: 1.2; padding-top: 9px; }
+table.wins td.wd b { display: block; font-size: 15px; }
+table.wins td.wd span { font-size: 11px; color: var(--sub); }
+table.wins .ww { font-weight: 600; }
+table.wins .wy { font-size: 14px; color: var(--sub); }
+.card h3 + table.wins { margin-top: 0; }
+
 .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; text-align: center; margin: 6px 0 4px; }
 .stats div { background: var(--bg); border-radius: 12px; padding: 8px 4px; }
 .stats b { display: block; font-size: 20px; }

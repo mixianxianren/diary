@@ -1,7 +1,7 @@
 'use strict';
 /* 每晚日记 —— 所有数据存在本机浏览器（IndexedDB），只在点评/总结/整理时调用 DeepSeek。 */
 
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 const DEFAULTS = { apiKey: '', model: 'deepseek-flash', baseUrl: 'https://api.deepseek.com', contextN: 7, extra: '', noThinking: true };
 const MODELS = [
   ['deepseek-flash', 'deepseek-flash（快、便宜，推荐）'],
@@ -166,6 +166,7 @@ function entryMd(e) {
     `# ${fullTitle(e.date)}`, '',
     '## 原话', e.raw, '',
     '## 整理后的日记', e.diary || '（还没有）', '',
+    ...(e.wins ? ['## 做得好的事', e.wins, ''] : []),
     '## 好时光', e.goodTime || '（还没有）', '',
     '## AI 点评', e.review || '（还没有）',
   ].join('\n');
@@ -184,7 +185,7 @@ async function analyze(entry) {
   if (!str(r.review)) throw new AppError('AI 没写出点评', '再点一次试试。', JSON.stringify(r).slice(0, 600));
   const oldAdded = entry.memoryAdded || '';
   Object.assign(entry, {
-    diary: str(r.diary), review: str(r.review), goodTime: str(r.good_time), memoryAdded: str(r.memory),
+    diary: str(r.diary), review: str(r.review), wins: str(r.wins), goodTime: str(r.good_time), memoryAdded: str(r.memory),
     status: 'done', analyzedAt: new Date().toISOString(), model: s.model, error: null,
   });
   await db.put('entries', entry);
@@ -251,6 +252,53 @@ function gtItem(g) {
 }
 const gtList = text => { const l = gtLines(text); return l.length ? `<div class="gt">${l.map(gtItem).join('')}</div>` : `<div class="prose">${esc(text)}</div>`; };
 
+/* ---------------------------------------------------------------- 做得好的事 */
+const cleanItem = s => s.trim().replace(/^([-*•]|\d+[.)、])\s*/, '').replace(/\*\*/g, '').trim();
+function parseWin(line) {
+  const s = cleanItem(line);
+  if (!s) return null;
+  const i = s.search(/[｜|]/);
+  return i < 0 ? { what: s, why: '' } : { what: s.slice(0, i).trim(), why: s.slice(i + 1).replace(/^[｜|]\s*/, '').trim() };
+}
+/* 这篇日记里做得好的事：有 wins 就用；以前的日记没有，就从点评的「✅ 今天做成的事」里取 */
+function winsOf(e) {
+  if (e.wins) return e.wins.split(/\r?\n/).map(parseWin).filter(Boolean);
+  const m = (e.review || '').match(/#+\s*✅[^\n]*\n([\s\S]*?)(?=\n#+\s|$)/);
+  if (!m) return [];
+  return m[1].split(/\r?\n/).filter(l => /^\s*([-*•]|\d+[.)、])\s+/.test(l)).map(l => ({ what: cleanItem(l), why: '', fromReview: true }));
+}
+/* 所有日记的做得好的事，从新到旧，同一天的几篇合在一起 */
+const allWins = all => all.flatMap(e => winsOf(e).map(w => ({ ...w, date: e.date, id: e.id })));
+function winsTable(rows) {
+  let h = '<table class="wins"><tbody>', last = '';
+  for (const w of rows) {
+    const d = parseDay(w.date);
+    const first = w.date !== last;
+    last = w.date;
+    h += `<tr class="${first ? 'first' : ''}" data-act="open" data-id="${w.id}"><td class="wd">${first ? `<b>${d.getMonth() + 1}/${d.getDate()}</b><span>周${WEEK[d.getDay()]}</span>` : ''}</td>
+      <td><div class="ww">${esc(w.what)}</div>${w.why ? `<div class="wy">${esc(w.why)}</div>` : ''}</td></tr>`;
+  }
+  return h + '</tbody></table>';
+}
+function winsByMonth(rows) {
+  return groupBy(rows, w => w.date.slice(0, 7)).map(([m, list]) =>
+    `<h3>${+m.slice(0, 4)}年${+m.slice(5)}月 <span class="muted small">${list.length} 件</span></h3>${winsTable(list)}`).join('');
+}
+async function openWins() {
+  const rows = allWins(await allEntries());
+  const days = new Set(rows.map(w => w.date)).size;
+  sheet('做得好的事', `
+    <div class="card"><div class="muted small">从第一篇日记起，一共 ${rows.length} 件，${days} 天。点某一行可以打开那天的日记。</div>
+      ${rows.length ? winsByMonth(rows) : '<p class="muted">还没有记录。</p>'}</div>
+    <div class="row" style="margin:8px 0 20px"><button class="btn" data-act="export-wins">导出表格（Excel / Numbers 能打开）</button></div>`, { kind: 'wins' });
+}
+async function exportWins() {
+  const rows = allWins((await allEntries()).reverse()); // 表格按时间从旧到新
+  const cell = s => `"${String(s).replace(/"/g, '""')}"`;
+  const csv = '﻿日期,星期,做得好的事,好在哪里\r\n' + rows.map(w => [w.date, weekday(w.date), w.what, w.why].map(cell).join(',')).join('\r\n');
+  await shareFile(`做得好的事-${ymd(new Date())}.csv`, csv, 'text/csv');
+}
+
 /* ---------------------------------------------------------------- 状态 */
 const state = {
   tab: 'today',
@@ -283,6 +331,7 @@ function entryBody(e) {
   let h = '';
   if (e.status !== 'done') h += `<div class="notice warn"><b>还没有 AI 点评</b>${esc(e.error ? '上次没成功：' + e.error : '有网的时候点下面的按钮就行。')}</div>`;
   if (e.review) h += `<div class="md">${md(e.review)}</div>`;
+  if (e.wins) h += `<details class="fold" open><summary>🌟 做得好的事（存进永久记录）</summary><div>${winsTable(winsOf(e).map(w => ({ ...w, date: e.date, id: e.id })))}</div></details>`;
   if (e.goodTime) h += `<details class="fold" open><summary>好时光</summary><div>${gtList(e.goodTime)}</div></details>`;
   if (e.diary) h += `<details class="fold"><summary>整理后的日记</summary><div class="prose">${esc(e.diary)}</div></details>`;
   h += `<details class="fold" ${e.status === 'done' ? '' : 'open'}><summary>我说的原话</summary><div class="prose">${esc(e.raw)}</div></details>`;
@@ -453,6 +502,11 @@ async function viewReview() {
       <button class="btn primary" data-act="summary" data-n="7" ${busy ? 'disabled' : ''}>总结最近 7 篇</button>
       <button class="btn" data-act="summary" data-n="30" ${busy ? 'disabled' : ''}>最近 30 篇</button></div>`}</div>`;
   if (state.lastError?.kind === 'summary') h += errorCard(state.lastError);
+  const wins = allWins(all);
+  h += `<div class="card"><h2>🌟 做得好的事 <span class="muted small">永久记录</span></h2>
+    ${wins.length ? `<div class="muted small">一共 ${wins.length} 件，${new Set(wins.map(w => w.date)).size} 天</div>${winsTable(wins.slice(0, 8))}
+      <div class="row" style="margin-top:10px"><button class="btn small" data-act="open-wins">查看全部 ${wins.length} 件 ›</button></div>`
+    : '<p class="muted small">每晚点评时，AI 会把你当天做得好的事记到这里，从第一天起一直留着，可以导出成表格。</p>'}</div>`;
   if (sums.length) {
     h += `<div class="section-title">以前的总结</div><div class="list">${sums.map(x => `<div class="item" data-act="open-summary" data-id="${x.id}">
       <div class="t"><div class="tl">${x.from.slice(5).replace('-', '/')} – ${x.to.slice(5).replace('-', '/')} · ${x.n} 篇</div><div class="pv">${esc(firstText(x.text))}</div></div></div>`).join('')}</div>`;
@@ -727,6 +781,8 @@ const ACT = {
     toast('已删除');
   },
   'close-sheet': () => closeSheet(),
+  'open-wins': () => openWins(),
+  'export-wins': () => exportWins(),
   summary: el => runSummary(+el.dataset.n),
   'open-summary': (el, id) => openSummary(id),
   'share-summary': async (el, id) => {
